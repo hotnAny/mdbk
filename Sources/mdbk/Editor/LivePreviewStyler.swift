@@ -218,12 +218,7 @@ private struct Walker {
         let marker = ns.substring(with: markerRange)
         let lineStart = ns.lineRange(for: NSRange(location: whole.location, length: 0)).location
         let leading = ns.substring(with: NSRange(location: lineStart, length: whole.location - lineStart))
-        func width(_ s: String) -> CGFloat {
-            if let w = Walker.prefixWidths[s] { return w }
-            let w = (s as NSString).size(withAttributes: [.font: Typography.body]).width
-            Walker.prefixWidths[s] = w
-            return w
-        }
+        func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: Typography.body]).width }
 
         // Visible prefix: for tasks the "- " is hidden off-cursor, so measure without it.
         var visiblePrefix = marker
@@ -270,10 +265,6 @@ private struct Walker {
         ]))
         for m in Walker.quoteMarker.matches(in: ns as String, range: lines) { addMarkup(m.range) }
     }
-
-    /// Measured widths of list prefixes ("- ", "  1. ", ...). Text measurement was the
-    /// largest cost of styling long lists, and prefixes repeat.
-    private static var prefixWidths: [String: CGFloat] = [:]
 
     private static let quoteMarker = try! NSRegularExpression(
         pattern: #"^[ ]{0,3}(?:>[ ]?)+"#, options: [.anchorsMatchLines])

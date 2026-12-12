@@ -21,11 +21,15 @@ enum Typography {
     }
 
     private static var fontCache: [String: NSFont] = [:]
+    /// The styler runs on the main thread in the app, but tests call it concurrently.
+    private static let fontCacheLock = NSLock()
 
     /// Body or monospaced font with the given traits. Monospaced text is set slightly
     /// smaller so it matches the x-height of SF Pro.
     static func font(size: CGFloat, bold: Bool, italic: Bool, mono: Bool) -> NSFont {
         let key = "\(size)-\(bold)-\(italic)-\(mono)"
+        fontCacheLock.lock()
+        defer { fontCacheLock.unlock() }
         if let f = fontCache[key] { return f }
         let weight: NSFont.Weight = bold ? .semibold : .regular
         var f = mono ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
