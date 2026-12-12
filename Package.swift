@@ -5,6 +5,7 @@ let package = Package(
     name: "mdbk",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "mdbk", path: "Sources/mdbk")
+        .executableTarget(name: "mdbk", path: "Sources/mdbk"),
+        .testTarget(name: "mdbkTests", dependencies: ["mdbk"], path: "Tests/mdbkTests"),
     ]
 )

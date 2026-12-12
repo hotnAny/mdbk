@@ -14,6 +14,13 @@ enum MainMenu {
         appMenu.addItem(withTitle: "Quit mdbk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         add(appMenu, title: "mdbk", to: main)
 
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "New Note", action: #selector(MainWindowController.newNote(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "New Folder", action: #selector(MainWindowController.newFolder(_:)), keyEquivalent: "N")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Open…", action: #selector(AppDelegate.openDocument(_:)), keyEquivalent: "o")
+        add(file, title: "File", to: main)
+
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
