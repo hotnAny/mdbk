@@ -302,13 +302,30 @@ private struct Walker {
         ]))
         let firstLine = ns.lineRange(for: NSRange(location: r.location, length: 0))
         let firstText = ns.substring(with: firstLine).trimmingCharacters(in: .whitespaces)
-        guard firstText.hasPrefix("```") || firstText.hasPrefix("~~~") else { return }
-        addMarkup(firstLine)
-        let lastStart = max(r.location, NSMaxRange(r) - 1)
-        let lastLine = ns.lineRange(for: NSRange(location: lastStart, length: 0))
-        if lastLine.location != firstLine.location {
-            let lastText = ns.substring(with: lastLine).trimmingCharacters(in: .whitespacesAndNewlines)
-            if lastText.hasPrefix("```") || lastText.hasPrefix("~~~") { addMarkup(lastLine) }
+        var content = r
+        if firstText.hasPrefix("```") || firstText.hasPrefix("~~~") {
+            addMarkup(firstLine)
+            content = NSRange(location: NSMaxRange(firstLine), length: NSMaxRange(r) - NSMaxRange(firstLine))
+            let lastStart = max(r.location, NSMaxRange(r) - 1)
+            let lastLine = ns.lineRange(for: NSRange(location: lastStart, length: 0))
+            if lastLine.location != firstLine.location {
+                let lastText = ns.substring(with: lastLine).trimmingCharacters(in: .whitespacesAndNewlines)
+                if lastText.hasPrefix("```") || lastText.hasPrefix("~~~") {
+                    addMarkup(lastLine)
+                    content.length = max(0, lastLine.location - content.location)
+                }
+            }
+        }
+        highlight(content, language: block.language)
+    }
+
+    /// Greyscale highlighting: keywords bold, strings and comments grey.
+    private mutating func highlight(_ content: NSRange, language: String?) {
+        let bold = Typography.font(size: Typography.bodySize, bold: true, italic: false, mono: true)
+        for token in CodeHighlighter.tokens(in: ns, range: content, language: language) {
+            let attrs: [NSAttributedString.Key: Any] = token.kind == .keyword
+                ? [.font: bold] : [.foregroundColor: Palette.secondary]
+            out.runs.append(StyleRun(range: token.range, attributes: attrs))
         }
     }
 

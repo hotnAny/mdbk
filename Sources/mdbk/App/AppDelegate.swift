@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         // Open the default vault first, so a launch file inside it shows in the tree.
-        if let vault = Preferences.defaultVault, FileManager.default.fileExists(atPath: vault.path) {
+        // MDBK_VAULT overrides it for one launch without changing the saved setting
+        // (used for test snapshots).
+        let override = ProcessInfo.processInfo.environment["MDBK_VAULT"].map { URL(fileURLWithPath: $0) }
+        if let vault = override ?? Preferences.defaultVault, FileManager.default.fileExists(atPath: vault.path) {
             wc.openVault(vault)
         } else if pendingURLs.isEmpty {
             DispatchQueue.main.async { self.chooseDefaultVault() }
