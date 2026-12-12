@@ -10,6 +10,14 @@ extension NSAttributedString.Key {
     /// Lines of a fenced or indented code block. The layout manager paints one grey
     /// rectangle behind them.
     static let mdCodeBlock = NSAttributedString.Key("mdCodeBlock")
+    /// A `-`, `*` or `+` list marker, drawn as a bullet.
+    static let mdBullet = NSAttributedString.Key("mdBullet")
+    /// The `[ ]` / `[x]` of a task item (value: Bool, checked). Drawn as a checkbox.
+    static let mdTask = NSAttributedString.Key("mdTask")
+    /// Lines of a block quote (value: Int, nesting depth). Bars are drawn per level.
+    static let mdQuote = NSAttributedString.Key("mdQuote")
+    /// A thematic break (`---`). Drawn as a hairline when hidden.
+    static let mdRule = NSAttributedString.Key("mdRule")
 }
 
 /// Attributes to add over a range. Later runs override earlier ones.
@@ -54,6 +62,7 @@ enum LivePreviewStyler {
 
 private struct Context {
     var headingLevel = 0
+    var quoteLevel = 0
     var bold = false
     var italic = false
     var strike = false
@@ -111,6 +120,17 @@ private struct Walker {
             return
         case is Image:
             return  // shown as plain source in v1
+        case let item as ListItem:
+            listItem(item)
+        case let quote as BlockQuote:
+            ctx.quoteLevel += 1
+            blockQuote(quote)
+        case is ThematicBreak:
+            if let r = range(node) {
+                out.runs.append(StyleRun(range: r, attributes: [.mdRule: true]))
+                addMarkup(r)
+            }
+            return
         default:
             break
         }
@@ -176,6 +196,88 @@ private struct Walker {
         addMarkup(tail)
     }
 
+    /// Width of one quote level: the bar plus the gap before the text.
+    static let quoteIndent: CGFloat = 16
+
+    /// Paragraph style with hanging indent `head`, offset by enclosing quote levels.
+    private func indentStyle(firstLine: CGFloat, head: CGFloat) -> NSParagraphStyle {
+        let base = CGFloat(ctx.quoteLevel) * Walker.quoteIndent
+        let p = Typography.paragraph.mutableCopy() as! NSMutableParagraphStyle
+        p.firstLineHeadIndent = base + firstLine
+        p.headIndent = base + head
+        return p
+    }
+
+    /// List items: bullet glyph for `-*+`, grey numbers, checkbox for tasks, and a
+    /// hanging indent so wrapped lines align with the item text.
+    private mutating func listItem(_ item: ListItem) {
+        guard let whole = range(item) else { return }
+        let contentStart = item.children.first(where: { $0.range != nil }).flatMap(range)?.location
+            ?? NSMaxRange(ns.lineRange(for: NSRange(location: whole.location, length: 0)))
+        let markerRange = NSRange(location: whole.location, length: max(0, contentStart - whole.location))
+        let marker = ns.substring(with: markerRange)
+        let lineStart = ns.lineRange(for: NSRange(location: whole.location, length: 0)).location
+        let leading = ns.substring(with: NSRange(location: lineStart, length: whole.location - lineStart))
+        func width(_ s: String) -> CGFloat {
+            if let w = Walker.prefixWidths[s] { return w }
+            let w = (s as NSString).size(withAttributes: [.font: Typography.body]).width
+            Walker.prefixWidths[s] = w
+            return w
+        }
+
+        // Visible prefix: for tasks the "- " is hidden off-cursor, so measure without it.
+        var visiblePrefix = marker
+        if let box = item.checkbox {
+            let boxStart = (marker as NSString).range(of: "[")
+            if boxStart.location != NSNotFound {
+                let boxRange = NSRange(location: markerRange.location + boxStart.location, length: 3)
+                addMarkup(NSRange(location: markerRange.location, length: boxStart.location))
+                out.runs.append(StyleRun(range: boxRange, attributes: [
+                    .mdTask: box == .checked, .foregroundColor: NSColor.clear,
+                ]))
+                visiblePrefix = String(marker.dropFirst(boxStart.location))
+                if box == .checked {
+                    let body = NSRange(location: contentStart, length: NSMaxRange(whole) - contentStart)
+                    out.runs.append(StyleRun(range: body, attributes: [
+                        .foregroundColor: Palette.secondary,
+                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                    ]))
+                }
+            }
+        } else if item.parent is UnorderedList {
+            if let i = marker.firstIndex(where: { "-*+".contains($0) }) {
+                let at = markerRange.location + marker.utf16.distance(from: marker.startIndex, to: i)
+                out.runs.append(StyleRun(range: NSRange(location: at, length: 1), attributes: [.mdBullet: true]))
+            }
+        } else {
+            out.runs.append(StyleRun(range: markerRange, attributes: [.foregroundColor: Palette.secondary]))
+        }
+
+        // Parents are visited before children, so a nested item's indent overrides this.
+        let style = indentStyle(firstLine: 0, head: width(leading + visiblePrefix))
+        out.runs.append(StyleRun(range: ns.lineRange(for: whole), attributes: [.paragraphStyle: style]))
+    }
+
+    /// Block quotes: grey text, `>` markers as markup, indent per level. The bars are
+    /// drawn by HidingLayoutManager from `.mdQuote`.
+    private mutating func blockQuote(_ quote: BlockQuote) {
+        guard let r = range(quote) else { return }
+        let lines = ns.lineRange(for: r)
+        out.runs.append(StyleRun(range: lines, attributes: [
+            .mdQuote: ctx.quoteLevel,
+            .foregroundColor: Palette.secondary,
+            .paragraphStyle: indentStyle(firstLine: 0, head: 0),
+        ]))
+        for m in Walker.quoteMarker.matches(in: ns as String, range: lines) { addMarkup(m.range) }
+    }
+
+    /// Measured widths of list prefixes ("- ", "  1. ", ...). Text measurement was the
+    /// largest cost of styling long lists, and prefixes repeat.
+    private static var prefixWidths: [String: CGFloat] = [:]
+
+    private static let quoteMarker = try! NSRegularExpression(
+        pattern: #"^[ ]{0,3}(?:>[ ]?)+"#, options: [.anchorsMatchLines])
+
     /// Backtick runs at both ends of an inline code span.
     private mutating func codeDelimiters(_ code: InlineCode) {
         guard let r = range(code), r.length > 0 else { return }
@@ -188,9 +290,8 @@ private struct Walker {
 
     /// Code blocks: monospaced on a grey background. Fence lines of fenced blocks are
     /// markup, so they disappear off-cursor (the empty line stays as padding).
-    /// The background is drawn by HidingLayoutManager rather than with
-    /// `.backgroundColor`: hidden fence glyphs attach to the previous line fragment,
-    /// and a per-character background would paint that line grey too.
+    /// The background is drawn by HidingLayoutManager as one rectangle per block rather
+    /// than with `.backgroundColor`, which would leave gaps between lines.
     private mutating func codeBlock(_ block: CodeBlock) {
         guard var r = range(block) else { return }
         // Extend to whole lines so the background covers the fence lines fully.

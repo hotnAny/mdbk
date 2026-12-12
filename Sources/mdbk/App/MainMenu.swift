@@ -31,6 +31,12 @@ enum MainMenu {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         add(edit, title: "Edit", to: main)
 
+        let format = NSMenu(title: "Format")
+        format.addItem(withTitle: "Bold", action: #selector(MarkdownTextView.formatBold(_:)), keyEquivalent: "b")
+        format.addItem(withTitle: "Italic", action: #selector(MarkdownTextView.formatItalic(_:)), keyEquivalent: "i")
+        format.addItem(withTitle: "Link", action: #selector(MarkdownTextView.formatLink(_:)), keyEquivalent: "k")
+        add(format, title: "Format", to: main)
+
         let view = NSMenu(title: "View")
         let toggle = view.addItem(withTitle: "Toggle Sidebar",
                                   action: #selector(NSSplitViewController.toggleSidebar(_:)),

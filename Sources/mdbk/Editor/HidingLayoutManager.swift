@@ -1,7 +1,12 @@
 import AppKit
 
-/// Hides markup characters (`.mdMarkup`) as null glyphs, except within `revealed`,
-/// the lines that hold the cursor or selection. The text itself never changes.
+/// Hides markup characters (`.mdMarkup`), except within `revealed`, the lines that
+/// hold the cursor or selection. The text itself never changes.
+///
+/// Hidden glyphs are marked as control characters with zero advancement, not as null
+/// glyphs: null glyphs at the start of a line attach to the previous line fragment,
+/// which shifted the line into the paragraph's hanging indent and painted block
+/// backgrounds one line too early.
 final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var revealed = NSRange(location: 0, length: 0)
 
@@ -26,36 +31,113 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
-    /// Paints one rectangle behind each code block, spanning the line fragments of its
-    /// visible glyphs (hidden fence glyphs are skipped).
+    /// Draws block decorations behind the text: code-block rectangles, quote bars and
+    /// horizontal rules.
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
-        guard let storage = textStorage else { return }
+        guard textStorage != nil, let container = textContainers.first else { return }
         let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-        let all = NSRange(location: 0, length: storage.length)
-        var blocks: [NSRange] = []
-        storage.enumerateAttribute(.mdCodeBlock, in: chars) { value, r, _ in
-            guard value != nil else { return }
-            // Extend to the whole block, which may start or end outside the drawn range.
-            var full = NSRange()
-            _ = storage.attribute(.mdCodeBlock, at: r.location, longestEffectiveRange: &full, in: all)
-            blocks.append(full)
-        }
+
         Palette.codeBackground.setFill()
-        for block in blocks {
-            let glyphs = glyphRange(forCharacterRange: block, actualCharacterRange: nil)
-            var rect = NSRect.null
-            var g = glyphs.location
-            while g < NSMaxRange(glyphs) {
-                if propertyForGlyph(at: g) != .null {
-                    rect = rect.union(lineFragmentRect(forGlyphAt: g, effectiveRange: nil))
-                }
-                g += 1
-            }
-            guard !rect.isNull else { continue }
-            rect = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -6, dy: 0)
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+        for block in fullRanges(of: .mdCodeBlock, in: chars) {
+            guard let rect = visibleLinesRect(block.range) else { continue }
+            let r = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -6, dy: 0)
+            NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
         }
+
+        Palette.hairline.setFill()
+        let padding = container.lineFragmentPadding
+        for quote in fullRanges(of: .mdQuote, in: chars) {
+            guard let rect = visibleLinesRect(quote.range), let level = quote.value as? Int else { continue }
+            for i in 0..<level {
+                let x = origin.x + padding + CGFloat(i) * 16
+                NSRect(x: x, y: origin.y + rect.minY, width: 2, height: rect.height).fill()
+            }
+        }
+
+        for rule in fullRanges(of: .mdRule, in: chars) {
+            // Only when hidden; on the cursor line the `---` source shows instead.
+            guard isHidden(rule.range.location) else { continue }
+            let line = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: rule.range.location), effectiveRange: nil)
+            NSRect(x: origin.x + line.minX + padding, y: origin.y + line.midY,
+                   width: line.width - 2 * padding, height: 1).fill()
+        }
+    }
+
+    /// Draws a checkbox over each task's invisible `[ ]` / `[x]`.
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        guard let container = textContainers.first else { return }
+        let chars = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        for task in fullRanges(of: .mdTask, in: chars) {
+            let checked = task.value as? Bool ?? false
+            let glyphs = glyphRange(forCharacterRange: task.range, actualCharacterRange: nil)
+            let box = boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            // Left-aligned (so `[ ]` and the wider `[x]` line up) and centred on the
+            // cap height of the body text.
+            let line = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            let baseline = origin.y + line.minY + location(forGlyphAt: glyphs.location).y
+            let side = Typography.bodySize - 1
+            let midY = baseline - Typography.body.capHeight / 2
+            let rect = NSRect(x: box.minX, y: midY - side / 2, width: side, height: side)
+            // Palette order for checkmark.square.fill is (checkmark, square).
+            let colors = checked ? [Palette.background, Palette.secondary] : [Palette.text]
+            let config = NSImage.SymbolConfiguration(pointSize: side, weight: .regular)
+                .applying(.init(paletteColors: colors))
+            let name = checked ? "checkmark.square.fill" : "square"
+            NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)?
+                .draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
+    /// Ranges where `key` is set, each extended to its full extent (it may start or end
+    /// outside `chars`), with the attribute value.
+    private func fullRanges(of key: NSAttributedString.Key, in chars: NSRange) -> [(range: NSRange, value: Any)] {
+        guard let storage = textStorage else { return [] }
+        let all = NSRange(location: 0, length: storage.length)
+        var out: [(NSRange, Any)] = []
+        storage.enumerateAttribute(key, in: chars) { value, r, _ in
+            guard let value else { return }
+            var full = NSRange()
+            _ = storage.attribute(key, at: r.location, longestEffectiveRange: &full, in: all)
+            if out.last?.0 != full { out.append((full, value)) }
+        }
+        return out
+    }
+
+    /// Union of the line fragments holding `chars`.
+    private func visibleLinesRect(_ chars: NSRange) -> NSRect? {
+        let glyphs = glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+        var rect = NSRect.null
+        var g = glyphs.location
+        while g < NSMaxRange(glyphs) {
+            var lineGlyphs = NSRange()
+            rect = rect.union(lineFragmentRect(forGlyphAt: g, effectiveRange: &lineGlyphs))
+            g = max(NSMaxRange(lineGlyphs), g + 1)
+        }
+        return rect.isNull ? nil : rect
+    }
+
+    /// Hidden markup (marked `.controlCharacter` above) takes no space and is not drawn.
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldUse action: NSLayoutManager.ControlCharacterAction,
+                       forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
+        isHidden(charIndex) ? .zeroAdvancement : action
+    }
+
+    private func isHidden(_ charIndex: Int) -> Bool {
+        guard let storage = textStorage, charIndex < storage.length else { return false }
+        return storage.attribute(.mdMarkup, at: charIndex, effectiveRange: nil) != nil
+            && !NSLocationInRange(charIndex, revealed)
+    }
+
+    /// Glyph for "•" in `font`, used in place of `-`, `*`, `+` list markers.
+    private func bulletGlyph(_ font: NSFont) -> CGGlyph {
+        var glyph: CGGlyph = 0
+        var ch: UniChar = 0x2022
+        CTFontGetGlyphsForCharacters(font as CTFont, &ch, &glyph, 1)
+        return glyph
     }
 
     func layoutManager(_ layoutManager: NSLayoutManager,
@@ -65,7 +147,8 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                        font aFont: NSFont,
                        forGlyphRange glyphRange: NSRange) -> Int {
         guard let storage = textStorage else { return 0 }
-        var changed: [NSLayoutManager.GlyphProperty]?
+        var newProps: [NSLayoutManager.GlyphProperty]?
+        var newGlyphs: [CGGlyph]?
         var effective = NSRange(location: 0, length: 0)
         var isMarkup = false
         for i in 0..<glyphRange.length {
@@ -73,14 +156,22 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             if !NSLocationInRange(ci, effective) {
                 isMarkup = storage.attribute(.mdMarkup, at: ci, effectiveRange: &effective) != nil
             }
-            guard isMarkup, !NSLocationInRange(ci, revealed) else { continue }
-            if changed == nil { changed = Array(UnsafeBufferPointer(start: props, count: glyphRange.length)) }
-            changed![i] = .null
+            if isMarkup, !NSLocationInRange(ci, revealed) {
+                if newProps == nil { newProps = Array(UnsafeBufferPointer(start: props, count: glyphRange.length)) }
+                newProps![i] = .controlCharacter
+            } else if storage.attribute(.mdBullet, at: ci, effectiveRange: nil) != nil {
+                if newGlyphs == nil { newGlyphs = Array(UnsafeBufferPointer(start: glyphs, count: glyphRange.length)) }
+                newGlyphs![i] = bulletGlyph(aFont)
+            }
         }
-        guard let changed else { return 0 }
-        changed.withUnsafeBufferPointer {
-            setGlyphs(glyphs, properties: $0.baseAddress!, characterIndexes: charIndexes,
-                      font: aFont, forGlyphRange: glyphRange)
+        guard newProps != nil || newGlyphs != nil else { return 0 }
+        let p = newProps ?? Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
+        let g = newGlyphs ?? Array(UnsafeBufferPointer(start: glyphs, count: glyphRange.length))
+        p.withUnsafeBufferPointer { pp in
+            g.withUnsafeBufferPointer { gg in
+                setGlyphs(gg.baseAddress!, properties: pp.baseAddress!, characterIndexes: charIndexes,
+                          font: aFont, forGlyphRange: glyphRange)
+            }
         }
         return glyphRange.length
     }
