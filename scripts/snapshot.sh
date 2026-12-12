@@ -9,7 +9,7 @@ rm -f "$out"
 before=$(pgrep -f "build/mdbk.app/Contents/MacOS/mdbk" || true)
 open -n -a "$PWD/build/mdbk.app" --env MDBK_SNAPSHOT="$out" --env MDBK_APPEARANCE="$appearance" \
   --env MDBK_VAULT="$vault" ${file:+"$file"}
-for _ in {1..40}; do [[ -f $out ]] && break; sleep 0.1; done
+for _ in {1..100}; do [[ -f $out ]] && break; sleep 0.1; done
 sleep 0.3
 for pid in $(pgrep -f "build/mdbk.app/Contents/MacOS/mdbk" || true); do
   [[ " ${before//$'\n'/ } " == *" $pid "* ]] || kill "$pid"

@@ -18,6 +18,12 @@ extension NSAttributedString.Key {
     static let mdQuote = NSAttributedString.Key("mdQuote")
     /// A thematic break (`---`). Drawn as a hairline when hidden.
     static let mdRule = NSAttributedString.Key("mdRule")
+    /// A table pipe off-cursor (value: Bool). true: acts as a tab to the next column
+    /// stop; false: takes no space (leading and trailing pipes).
+    static let mdTablePipe = NSAttributedString.Key("mdTablePipe")
+    /// The hidden delimiter row of a table (value: CGFloat, table width). A hairline
+    /// is drawn in its place.
+    static let mdTableRule = NSAttributedString.Key("mdTableRule")
 }
 
 /// Attributes to add over a range. Later runs override earlier ones.
@@ -30,17 +36,24 @@ struct StyleRun {
 struct StyledDocument {
     var runs: [StyleRun] = []
     var markup: [NSRange] = []
+    /// Line ranges of all tables, so the editor can tell when the cursor enters one.
+    var tables: [NSRange] = []
 }
 
 /// Parses Markdown and works out the live-preview attributes (spec §5.2).
 /// Pure function of the text, so it can be unit-tested without a view.
 enum LivePreviewStyler {
-    static func style(_ text: String) -> StyledDocument {
+    /// `selection` is the line range the selection touches; a table overlapping it is
+    /// shown as raw source (spec §5.2).
+    static func style(_ text: String, selection: NSRange? = nil) -> StyledDocument {
         let doc = Document(parsing: text, options: [])
-        var walker = Walker(map: SourceMap(text), ns: text as NSString)
+        var walker = Walker(map: SourceMap(text), ns: text as NSString, selection: selection)
         walker.visit(doc)
         return walker.out
     }
+
+    /// True if two ranges share a character, or `b` is an empty range inside `a`.
+    static func overlaps(_ a: NSRange, _ b: NSRange) -> Bool { Walker.overlaps(a, b) }
 
     /// Applies a styled document to a text storage: resets everything to body text,
     /// then adds the runs and markup flags.
@@ -73,12 +86,14 @@ private struct Context {
 private struct Walker {
     let map: SourceMap
     let ns: NSString
+    let selection: NSRange?
     var out = StyledDocument()
     var ctx = Context()
 
-    init(map: SourceMap, ns: NSString) {
+    init(map: SourceMap, ns: NSString, selection: NSRange?) {
         self.map = map
         self.ns = ns
+        self.selection = selection
     }
 
     mutating func visit(_ node: Markup) {
@@ -125,6 +140,11 @@ private struct Walker {
         case let quote as BlockQuote:
             ctx.quoteLevel += 1
             blockQuote(quote)
+        case let t as Table:
+            if !table(t) { return }  // raw: no inline styling inside
+        case is Table.Head:
+            ctx.bold = true
+            styleWhole(node)
         case is ThematicBreak:
             if let r = range(node) {
                 out.runs.append(StyleRun(range: r, attributes: [.mdRule: true]))
@@ -268,6 +288,127 @@ private struct Walker {
 
     private static let quoteMarker = try! NSRegularExpression(
         pattern: #"^[ ]{0,3}(?:>[ ]?)+"#, options: [.anchorsMatchLines])
+
+    // MARK: tables
+
+    /// Gap between table columns.
+    static let columnGap: CGFloat = 24
+
+    /// Tables. Returns false if the table is shown raw (cursor inside), true if its
+    /// cells should be visited for inline styling.
+    private mutating func table(_ t: Table) -> Bool {
+        guard let r = range(t) else { return false }
+        let lines = ns.lineRange(for: r)
+        out.tables.append(lines)
+
+        if let sel = selection, Walker.overlaps(lines, sel) {
+            // Raw source in monospace, pipes and delimiter row grey.
+            let mono = Typography.font(size: Typography.bodySize, bold: false, italic: false, mono: true)
+            out.runs.append(StyleRun(range: lines, attributes: [.font: mono]))
+            if let delimiter = delimiterRow(t) {
+                out.runs.append(StyleRun(range: delimiter, attributes: [.foregroundColor: Palette.secondary]))
+            }
+            for row in rows(t) { for p in pipes(in: row) { out.runs.append(StyleRun(range: p.range, attributes: [.foregroundColor: Palette.secondary])) } }
+            return false
+        }
+
+        // Column widths from the widest cell, header measured bold.
+        let cols = t.maxColumnCount
+        var widths = [CGFloat](repeating: 0, count: cols)
+        let bold = Typography.font(size: Typography.bodySize, bold: true, italic: false, mono: false)
+        for (rowIndex, row) in rows(t).enumerated() {
+            for (i, cell) in row.cells.prefix(cols).enumerated() {
+                let text = ns.substring(with: cell).trimmingCharacters(in: .whitespaces)
+                let font = rowIndex == 0 ? bold : Typography.body
+                widths[i] = max(widths[i], (text as NSString).size(withAttributes: [.font: font]).width)
+            }
+        }
+        var stops: [NSTextTab] = []
+        var x: CGFloat = 0
+        for i in 0..<cols {
+            if i > 0 {
+                let align = i < t.columnAlignments.count ? t.columnAlignments[i] : nil
+                switch align {
+                case .center: stops.append(NSTextTab(textAlignment: .center, location: x + widths[i] / 2))
+                case .right: stops.append(NSTextTab(textAlignment: .right, location: x + widths[i]))
+                default: stops.append(NSTextTab(textAlignment: .left, location: x))
+                }
+            }
+            x += widths[i] + Walker.columnGap
+        }
+        let tableWidth = max(0, x - Walker.columnGap)
+        let para = Typography.paragraph.mutableCopy() as! NSMutableParagraphStyle
+        para.tabStops = stops
+        para.defaultTabInterval = Walker.columnGap
+        out.runs.append(StyleRun(range: lines, attributes: [.paragraphStyle: para]))
+
+        for row in rows(t) {
+            for p in pipes(in: row) {
+                out.runs.append(StyleRun(range: p.range, attributes: [.mdTablePipe: p.isTab]))
+            }
+            for cell in row.cells {
+                // Padding spaces inside cells take no space.
+                let text = ns.substring(with: cell) as NSString
+                let lead = text.length - (text as String).drop(while: { $0 == " " || $0 == "\t" }).utf16.count
+                let trail = text.length - String((text as String).reversed().drop(while: { $0 == " " || $0 == "\t" })).utf16.count
+                addMarkup(NSRange(location: cell.location, length: min(lead, cell.length)))
+                if trail < cell.length - lead {
+                    addMarkup(NSRange(location: NSMaxRange(cell) - trail, length: trail))
+                }
+            }
+        }
+        if let delimiter = delimiterRow(t) {
+            let tight = NSMutableParagraphStyle()
+            tight.minimumLineHeight = 9
+            tight.maximumLineHeight = 9
+            out.runs.append(StyleRun(range: delimiter, attributes: [.mdTableRule: tableWidth, .paragraphStyle: tight]))
+            addMarkup(delimiter)
+        }
+        return true
+    }
+
+    /// Row line range and its cell ranges (header first, then body rows).
+    private func rows(_ t: Table) -> [(line: NSRange, cells: [NSRange])] {
+        var result: [(NSRange, [NSRange])] = []
+        let rowNodes: [Markup] = [t.head] + Array(t.body.rows.map { $0 as Markup })
+        for row in rowNodes {
+            guard let r = range(row) else { continue }
+            result.append((r, row.children.compactMap { range($0) }))
+        }
+        return result
+    }
+
+    /// Characters between cells: the first `|` between two cells is a tab, anything
+    /// before the first cell or after the last takes no space.
+    private func pipes(in row: (line: NSRange, cells: [NSRange])) -> [(range: NSRange, isTab: Bool)] {
+        var out: [(NSRange, Bool)] = []
+        var pos = row.line.location
+        for (i, cell) in row.cells.enumerated() {
+            var gapStart = pos
+            if i > 0, gapStart < cell.location {
+                out.append((NSRange(location: gapStart, length: 1), true))
+                gapStart += 1
+            }
+            if cell.location > gapStart { out.append((NSRange(location: gapStart, length: cell.location - gapStart), false)) }
+            pos = NSMaxRange(cell)
+        }
+        if NSMaxRange(row.line) > pos { out.append((NSRange(location: pos, length: NSMaxRange(row.line) - pos), false)) }
+        return out
+    }
+
+    /// The `|---|:---:|` line after the header (not part of the AST), without newline.
+    private func delimiterRow(_ t: Table) -> NSRange? {
+        guard let head = range(t.head), NSMaxRange(head) < ns.length else { return nil }
+        var line = ns.lineRange(for: NSRange(location: NSMaxRange(head) + 1, length: 0))
+        if line.length > 0, ns.character(at: NSMaxRange(line) - 1) == 0x0A { line.length -= 1 }
+        return line.length > 0 ? line : nil
+    }
+
+    /// True if two ranges share a character, or `b` is an empty range inside `a`.
+    static func overlaps(_ a: NSRange, _ b: NSRange) -> Bool {
+        if b.length == 0 { return b.location >= a.location && b.location < NSMaxRange(a) }
+        return NSIntersectionRange(a, b).length > 0
+    }
 
     /// Backtick runs at both ends of an inline code span.
     private mutating func codeDelimiters(_ code: InlineCode) {

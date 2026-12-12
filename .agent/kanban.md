@@ -1,10 +1,9 @@
 # Kanban
 
 ## to-do
-- Build step 6: tables (spec §10)
+- Build step 7: FSEvents, restore state, settings, performance pass (spec §10)
 
 ## back-log
-- Build step 7 (spec §10)
 - Perf: find the step-4 walk regression (13 → 42 ms on 4.6k lines) during step 7
 - Cosmetic: align done-task text with open-task text
 - Watch for stale-glyph glitch on open (seen once, line 1 unstyled + stray glyphs)
@@ -13,6 +12,7 @@
 - for app icon: use ~/Downloads/folder-icon/
 
 ## done
+- Build step 6: tables (2026-12-11)
 - Build step 5: greyscale code highlighting (2026-12-11)
 - Build step 4: lists, tasks, quotes, rules, list keys, Format menu (2026-12-11)
 - Build step 3: live preview for headings, emphasis, code, links (2026-12-11)

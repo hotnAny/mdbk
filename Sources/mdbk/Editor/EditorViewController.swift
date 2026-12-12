@@ -157,19 +157,31 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     /// made directly to the text storage do not enter the undo stack.
     private func restyle() {
         guard let storage = textView.textStorage else { return }
-        LivePreviewStyler.apply(LivePreviewStyler.style(storage.string), to: storage)
+        let lines = selectionLines()
+        let styled = LivePreviewStyler.style(storage.string, selection: lines)
+        LivePreviewStyler.apply(styled, to: storage)
+        tables = styled.tables
+        rawTable = tables.first { LivePreviewStyler.overlaps($0, lines) }
     }
 
-    /// Reveals markup on the lines the selection touches.
-    func textViewDidChangeSelection(_ notification: Notification) {
-        updateRevealed()
-    }
+    /// Line ranges of the tables in the note, from the last restyle.
+    private var tables: [NSRange] = []
+    /// The table shown as raw source because the selection is in it.
+    private var rawTable: NSRange?
 
-    private func updateRevealed() {
+    /// Union of the lines the selection touches.
+    private func selectionLines() -> NSRange {
         let ns = textView.string as NSString
         let lines = textView.selectedRanges.map { ns.lineRange(for: $0.rangeValue) }
-        let union = lines.dropFirst().reduce(lines.first ?? NSRange(location: 0, length: 0)) { NSUnionRange($0, $1) }
-        layoutManager.setRevealed(union)
+        return lines.dropFirst().reduce(lines.first ?? NSRange(location: 0, length: 0)) { NSUnionRange($0, $1) }
+    }
+
+    /// Reveals markup on the lines the selection touches, and switches a table to raw
+    /// source when the selection enters or leaves it.
+    func textViewDidChangeSelection(_ notification: Notification) {
+        let lines = selectionLines()
+        layoutManager.setRevealed(lines)
+        if tables.first(where: { LivePreviewStyler.overlaps($0, lines) }) != rawTable { restyle() }
     }
 
     /// ⌘-click: URLs with a scheme open in their default app; relative paths to

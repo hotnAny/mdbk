@@ -55,6 +55,12 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             }
         }
 
+        for rule in fullRanges(of: .mdTableRule, in: chars) {
+            guard isHidden(rule.range.location), let width = rule.value as? CGFloat else { continue }
+            let line = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: rule.range.location), effectiveRange: nil)
+            NSRect(x: origin.x + line.minX + padding, y: origin.y + line.midY, width: width, height: 1).fill()
+        }
+
         for rule in fullRanges(of: .mdRule, in: chars) {
             // Only when hidden; on the cursor line the `---` source shows instead.
             guard isHidden(rule.range.location) else { continue }
@@ -123,7 +129,10 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager,
                        shouldUse action: NSLayoutManager.ControlCharacterAction,
                        forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
-        isHidden(charIndex) ? .zeroAdvancement : action
+        if let isTab = textStorage?.attribute(.mdTablePipe, at: charIndex, effectiveRange: nil) as? Bool {
+            return isTab ? .horizontalTab : .zeroAdvancement
+        }
+        return isHidden(charIndex) ? .zeroAdvancement : action
     }
 
     private func isHidden(_ charIndex: Int) -> Bool {
@@ -156,7 +165,8 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             if !NSLocationInRange(ci, effective) {
                 isMarkup = storage.attribute(.mdMarkup, at: ci, effectiveRange: &effective) != nil
             }
-            if isMarkup, !NSLocationInRange(ci, revealed) {
+            if isMarkup && !NSLocationInRange(ci, revealed)
+                || storage.attribute(.mdTablePipe, at: ci, effectiveRange: nil) != nil {
                 if newProps == nil { newProps = Array(UnsafeBufferPointer(start: props, count: glyphRange.length)) }
                 newProps![i] = .controlCharacter
             } else if storage.attribute(.mdBullet, at: ci, effectiveRange: nil) != nil {
