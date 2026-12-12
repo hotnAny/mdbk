@@ -2,7 +2,6 @@
 
 ## to-do
 - Review v1 against spec; decide what goes into v1.1 (backlog below)
-- for app icon: use ~/Downloads/folder-icon/
 
 ## back-log
 - Perf: full restyle of 4.6k lines still ~110 ms (now only on open of large notes, in background, and after typing pauses)
@@ -13,6 +12,7 @@
 
 
 ## done
+- for app icon: use ~/Downloads/folder-icon/ (2026-12-11)
 - Build step 7: incremental restyle, FSEvents, restore state, settings, §7 measurements (2026-12-11)
 - Build step 6: tables (2026-12-11)
 - Build step 5: greyscale code highlighting (2026-12-11)

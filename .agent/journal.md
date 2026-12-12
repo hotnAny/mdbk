@@ -41,3 +41,7 @@
   - Idle memory, 1 000-note vault: 33 MB with a small note open ✓; 53 MB with the 4 577-line note open (over 50).
   - Typing in 5 000-line note: styling 0.40 ms ✓; text layout cost per keystroke not measured.
 - Notes over 20 000 characters are styled in the background on open (plain text shows first).
+
+### App icon
+- Copied `~/Downloads/folder-icon/icon.icns` to `Resources/AppIcon.icns` (so builds don't depend on Downloads); `scripts/bundle.sh` copies it into the bundle and sets `CFBundleIconFile`. Verified: `NSWorkspace.icon(forFile:)` returns the folder icon for `build/mdbk.app`; signature still verifies. Bundle now 2.5 MB.
+- The icon is tan/coloured, unlike the greyscale UI; kept as given.
