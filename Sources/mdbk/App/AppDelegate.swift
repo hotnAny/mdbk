@@ -25,6 +25,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let url = pendingURLs.last { wc.open(url) }
         pendingURLs = []
         scheduleSnapshotIfRequested()
+        reportLaunchTimeIfRequested()
+    }
+
+    /// If MDBK_TIMING is set, prints the time from process start to the first drawn
+    /// window and quits. Used to check the launch target (spec §7).
+    private func reportLaunchTimeIfRequested() {
+        guard ProcessInfo.processInfo.environment["MDBK_TIMING"] != nil else { return }
+        DispatchQueue.main.async {
+            self.windowController?.window?.displayIfNeeded()
+            var info = kinfo_proc()
+            var size = MemoryLayout<kinfo_proc>.size
+            var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            sysctl(&mib, 4, &info, &size, nil, 0)
+            let tv = info.kp_proc.p_starttime
+            let start = Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6
+            print("mdbk launch-to-ready \(Int((Date().timeIntervalSince1970 - start) * 1000)) ms")
+            exit(0)
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -50,6 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowController?.openVault(url)
     }
 
+    /// Settings (⌘, or the gear in the sidebar): choose the folder opened by default,
+    /// and open it.
+    @objc func showSettings(_ sender: Any?) { chooseDefaultVault() }
+
     /// File > Open: a folder becomes the vault, a Markdown file opens on its own.
     @objc func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
@@ -62,7 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: development aid
 
-    /// If MDBK_SNAPSHOT=/path.png is set, writes a PNG of the window 1.5 s after launch,
+    /// If MDBK_SNAPSHOT=/path.png is set, writes a PNG of the window 1.5 s (or
+    /// MDBK_SNAPSHOT_DELAY s) after launch,
     /// optionally forcing MDBK_APPEARANCE=light|dark. Used to check layout without
     /// Screen Recording permission.
     private func scheduleSnapshotIfRequested() {
@@ -73,7 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        let delay = env["MDBK_SNAPSHOT_DELAY"].flatMap(Double.init) ?? 1.5
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             // Ask the window server for the window as composited on screen; view-level
             // capture (cacheDisplay) leaves out the sidebar's rows.
             guard let window = self.windowController?.window,

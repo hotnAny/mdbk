@@ -103,9 +103,13 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
             fileURL = url
             usesCRLF = note.usesCRLF
             dirty = false
+            pendingEdit = nil
+            editVersion += 1  // drop any background restyle of the previous note
             textView.textStorage?.setAttributedString(
                 NSAttributedString(string: note.text, attributes: Typography.bodyAttributes))
-            restyle()
+            // Large notes appear at once as plain text and are styled from a background
+            // parse (a full restyle of a 4 600-line, 52 000-character note takes ~110 ms).
+            if note.text.utf16.count > Self.asyncStyleThreshold { styleInBackground() } else { restyle() }
             textView.undoManager?.removeAllActions()
             textView.isEditable = true
             textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -125,12 +129,37 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
 
     private func clear() {
         saveTimer?.invalidate()
+        healTimer?.invalidate()
+        editVersion += 1
         fileURL = nil
         dirty = false
         textView.string = ""
         textView.isEditable = false
         emptyIcon.isHidden = false
         onFileChange?(nil)
+    }
+
+    // MARK: changes on disk
+
+    /// Called when something in the vault changed on disk. Reloads the open note if
+    /// its file changed and there are no unsaved edits; with unsaved edits the local
+    /// text wins and is written at the next save (spec §5.1). A missing file is left
+    /// alone (sync tools and atomic saves remove files briefly).
+    func reloadIfChangedOnDisk() {
+        guard let url = fileURL, !dirty, FileManager.default.fileExists(atPath: url.path),
+              let note = try? FileStore.load(url), note.text != textView.string,
+              let storage = textView.textStorage else { return }
+        let selection = textView.selectedRange()
+        let origin = scrollView.contentView.bounds.origin
+        usesCRLF = note.usesCRLF
+        pendingEdit = nil
+        editVersion += 1
+        storage.setAttributedString(NSAttributedString(string: note.text, attributes: Typography.bodyAttributes))
+        restyle()
+        textView.undoManager?.removeAllActions()
+        let loc = min(selection.location, storage.length)
+        textView.setSelectedRange(NSRange(location: loc, length: min(selection.length, storage.length - loc)))
+        scrollView.contentView.scroll(to: origin)
     }
 
     // MARK: changes made in the sidebar
@@ -157,17 +186,76 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     /// made directly to the text storage do not enter the undo stack.
     private func restyle() {
         guard let storage = textView.textStorage else { return }
-        let lines = selectionLines()
-        let styled = LivePreviewStyler.style(storage.string, selection: lines)
-        LivePreviewStyler.apply(styled, to: storage)
-        tables = styled.tables
-        rawTable = tables.first { LivePreviewStyler.overlaps($0, lines) }
+        styler.restyleAll(storage, selection: selectionLines())
+        updateRawTable()
     }
 
-    /// Line ranges of the tables in the note, from the last restyle.
-    private var tables: [NSRange] = []
+    private let styler = IncrementalStyler()
     /// The table shown as raw source because the selection is in it.
     private var rawTable: NSRange?
+    /// The edit announced by `shouldChangeTextIn`, restyled in `textDidChange`.
+    private var pendingEdit: (range: NSRange, newLength: Int, risky: Bool)?
+    /// Incremented on every text change; a background full restyle is dropped if the
+    /// text changed while it ran.
+    private var editVersion = 0
+    private var healTimer: Timer?
+
+    /// Records an edit so only the blocks around it are restyled afterwards.
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        let ns = textView.string as NSString
+        let inserted = text ?? ""
+        let risky = pendingEdit != nil  // two edits before one textDidChange: restyle all
+            || IncrementalStyler.isRisky(deleted: ns.substring(with: range), inserted: inserted,
+                                         lines: [ns.substring(with: ns.lineRange(for: range))])
+        pendingEdit = (range, inserted.utf16.count, risky)
+        return true
+    }
+
+    /// After typing pauses, restyle the whole note off the main thread and apply it,
+    /// repairing any difference left by incremental restyling (see IncrementalStyler).
+    private func scheduleHeal() {
+        healTimer?.invalidate()
+        healTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.heal() }
+        }
+    }
+
+    /// Notes longer than this (UTF-16 units) are styled off the main thread on open.
+    /// Full styling costs about 2 ms per 1 000 characters, so this caps the
+    /// synchronous cost at ~40 ms.
+    static let asyncStyleThreshold = 20_000
+
+    private func heal() {
+        guard styler.needsHeal else { return }
+        styleInBackground()
+    }
+
+    /// Full restyle computed off the main thread, applied if the text has not changed.
+    private func styleInBackground() {
+        guard let storage = textView.textStorage else { return }
+        let text = storage.string, lines = selectionLines(), version = editVersion
+        DispatchQueue.global(qos: .utility).async {
+            let styled = LivePreviewStyler.style(text, selection: lines)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.editVersion == version, let storage = self.textView.textStorage else { return }
+                self.styler.adopt(styled, in: storage)
+                self.updateRawTable()
+            }
+        }
+    }
+
+    /// Switches tables between raw and aligned to follow the selection.
+    private func updateRawTable() {
+        guard let storage = textView.textStorage else { return }
+        let lines = selectionLines()
+        let current = styler.tables.first { LivePreviewStyler.overlaps($0, lines) }
+        if current != rawTable {
+            for r in [rawTable, current].compactMap({ $0 }) where NSMaxRange(r) <= storage.length {
+                styler.restyle(storage, lines: r, selection: lines)
+            }
+        }
+        rawTable = styler.tables.first { LivePreviewStyler.overlaps($0, lines) }
+    }
 
     /// Union of the lines the selection touches.
     private func selectionLines() -> NSRange {
@@ -179,9 +267,9 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     /// Reveals markup on the lines the selection touches, and switches a table to raw
     /// source when the selection enters or leaves it.
     func textViewDidChangeSelection(_ notification: Notification) {
-        let lines = selectionLines()
-        layoutManager.setRevealed(lines)
-        if tables.first(where: { LivePreviewStyler.overlaps($0, lines) }) != rawTable { restyle() }
+        layoutManager.setRevealed(selectionLines())
+        // During an edit the table ranges are stale; textDidChange handles it.
+        if pendingEdit == nil { updateRawTable() }
     }
 
     /// ⌘-click: URLs with a scheme open in their default app; relative paths to
@@ -202,7 +290,19 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     // MARK: saving
 
     func textDidChange(_ notification: Notification) {
-        restyle()
+        if let storage = textView.textStorage, let e = pendingEdit {
+            let ns = storage.string as NSString
+            let newLines = ns.substring(with: ns.lineRange(for: NSRange(location: e.range.location, length: e.newLength)))
+            let risky = e.risky || IncrementalStyler.isRisky(deleted: "", inserted: "", lines: [newLines])
+            pendingEdit = nil
+            styler.restyleEdit(storage, oldRange: e.range, newLength: e.newLength, risky: risky,
+                               selection: selectionLines())
+            updateRawTable()
+        } else {
+            restyle()  // a change that bypassed shouldChangeTextIn
+        }
+        editVersion += 1
+        scheduleHeal()
         dirty = true
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in

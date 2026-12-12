@@ -31,6 +31,13 @@ final class FileNode {
         cachedChildren = load(reusing: cachedChildren ?? [])
     }
 
+    /// Re-reads this folder and every folder below it whose children were loaded.
+    func refreshLoaded() {
+        guard isDirectory, cachedChildren != nil else { return }
+        refresh()
+        cachedChildren?.forEach { $0.refreshLoaded() }
+    }
+
     /// Finds the node for `target` among already-loaded descendants, loading folders on
     /// the way down.
     func find(_ target: URL) -> FileNode? {

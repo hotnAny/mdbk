@@ -28,3 +28,16 @@
 - Test pitfalls hit: `range(of: "c")` matched letters inside other cells (twice); `let (_, lm, _) = layout(...)` dropped the text storage, which a layout manager holds weakly, giving timing-dependent garbage. Fixed in the tests; the app code was correct both times.
 - Not tested in the running app: the raw/aligned switch when the cursor moves into or out of a table (logic in `textViewDidChangeSelection`).
 - `scripts/snapshot.sh` wait raised to 10 s (first launch after rebuild exceeded 4 s).
+- Build step 7 done.
+  - Incremental restyle (`IncrementalStyler`): reparses the edited top-level blocks plus two before and one after, with the real next block as parse context, then clips results to the region. Fence edits and unclosed fences fall back to a full restyle. One second after typing stops, a full restyle runs off the main thread and replaces the result if the text is unchanged (repairs rare mismatches). Edit in the middle of a 4 577-line note: 0.40 ms median styling (was ~110 ms full).
+  - Correctness: typing at line ends (300 random edits) matches a full restyle exactly. Random edits at random positions on garbled Markdown: 5/960 mismatches (0.5%), repaired by the background pass. Causes found and fixed on the way: cmark gives the last block of a text a different range end than the same block followed by more text; setext headings' ranges can run into the next line (blocks overlapped; heading styling spilled).
+  - FSEvents watcher (started after the first draw): tree refresh keeps expanded folders and selection; open note reloads if unchanged locally, keeps local text if dirty, ignores a missing file. Verified with an outside edit + new file during a test run.
+  - Restore: last note and expanded folders per vault (`vaultState:<path>` in defaults). Verified by snapshot.
+  - Settings: ⌘, ("Choose Default Folder…") and a gear button open a folder picker. This replaces the spec's settings window, since the only setting is the default folder.
+  - Test instances (MDBK_VAULT set) use the `local.mdbk.test` defaults domain and don't autosave the window frame.
+- §7 measurements (2026-12-11, this Mac, warm launch, release build):
+  - Bundle 2.1 MB (target < 10 MB) ✓
+  - Launch to first displayIfNeeded: small vault 218–257 ms; 1 000-note vault reopening the 4 577-line note 297–302 ms (first run after rebuild ~400–590 ms). Target < 300 ms: met for normal notes, borderline for the big note. ~170 ms is before applicationDidFinishLaunching. Not a true cold launch (no cache purge); excludes first frame commit.
+  - Idle memory, 1 000-note vault: 33 MB with a small note open ✓; 53 MB with the 4 577-line note open (over 50).
+  - Typing in 5 000-line note: styling 0.40 ms ✓; text layout cost per keystroke not measured.
+- Notes over 20 000 characters are styled in the background on open (plain text shows first).

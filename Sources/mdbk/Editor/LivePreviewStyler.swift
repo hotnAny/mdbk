@@ -38,6 +38,10 @@ struct StyledDocument {
     var markup: [NSRange] = []
     /// Line ranges of all tables, so the editor can tell when the cursor enters one.
     var tables: [NSRange] = []
+    /// Line ranges of the top-level blocks, used for incremental restyling.
+    var blocks: [NSRange] = []
+    /// True if a fenced code block runs to the end of the text without a closing fence.
+    var openFence = false
 }
 
 /// Parses Markdown and works out the live-preview attributes (spec §5.2).
@@ -49,6 +53,14 @@ enum LivePreviewStyler {
         let doc = Document(parsing: text, options: [])
         var walker = Walker(map: SourceMap(text), ns: text as NSString, selection: selection)
         walker.visit(doc)
+        let ns = text as NSString
+        var blocks = doc.children.compactMap { $0.range.map { ns.lines(of: walker.map.range($0)) } }
+        // cmark can end a setext heading's range inside the following line; clamp so
+        // blocks never overlap (incremental restyling cuts regions at block bounds).
+        for i in blocks.indices.dropLast() where NSMaxRange(blocks[i]) > blocks[i + 1].location {
+            blocks[i].length = max(0, blocks[i + 1].location - blocks[i].location)
+        }
+        walker.out.blocks = blocks
         return walker.out
     }
 
@@ -57,18 +69,26 @@ enum LivePreviewStyler {
 
     /// Applies a styled document to a text storage: resets everything to body text,
     /// then adds the runs and markup flags.
-    static func apply(_ styled: StyledDocument, to storage: NSTextStorage) {
+    /// Applies a styled document to a text storage: resets `range` (default: all) to
+    /// body text, then adds the runs and markup flags, shifted by `range.location`.
+    /// Use a sub-range when `styled` came from styling just that part of the text.
+    static func apply(_ styled: StyledDocument, to storage: NSTextStorage, range: NSRange? = nil) {
         // One editing batch: without it each addAttributes call triggers its own
         // processing pass (measured 411 ms vs 33 ms on a 4 600-line note).
         storage.beginEditing()
         defer { storage.endEditing() }
-        let all = NSRange(location: 0, length: storage.length)
-        storage.setAttributes(Typography.bodyAttributes, range: all)
-        for run in styled.runs where NSMaxRange(run.range) <= storage.length {
-            storage.addAttributes(run.attributes, range: run.range)
+        let target = range ?? NSRange(location: 0, length: storage.length)
+        let offset = target.location
+        storage.setAttributes(Typography.bodyAttributes, range: target)
+        // Runs are clipped to the target (a partial parse can produce ranges that
+        // reach into the text after it).
+        for run in styled.runs {
+            let r = NSIntersectionRange(NSRange(location: run.range.location + offset, length: run.range.length), target)
+            if r.length > 0 { storage.addAttributes(run.attributes, range: r) }
         }
-        for r in styled.markup where NSMaxRange(r) <= storage.length {
-            storage.addAttributes([.mdMarkup: true, .foregroundColor: Palette.secondary], range: r)
+        for m in styled.markup {
+            let r = NSIntersectionRange(NSRange(location: m.location + offset, length: m.length), target)
+            if r.length > 0 { storage.addAttributes([.mdMarkup: true, .foregroundColor: Palette.secondary], range: r) }
         }
     }
 }
@@ -158,7 +178,19 @@ private struct Walker {
     }
 
     private func range(_ node: Markup) -> NSRange? {
-        node.range.map(map.range)
+        guard var r = node.range.map(map.range) else { return nil }
+        // cmark can end a setext heading's range inside the line after its underline.
+        // Clamp it to the underline line so its styling stays within the block.
+        if node is Heading, let last = node.children.reversed().first(where: { $0.range != nil })?.range.map(map.range) {
+            let textLine = ns.lineRange(for: NSRange(location: max(0, NSMaxRange(last) - 1), length: 0))
+            if NSMaxRange(r) > NSMaxRange(textLine), NSMaxRange(textLine) < ns.length {
+                let underline = ns.lineRange(for: NSRange(location: NSMaxRange(textLine), length: 0))
+                var end = NSMaxRange(underline)
+                if end > underline.location, ns.character(at: end - 1) == 0x0A { end -= 1 }
+                r.length = min(r.length, max(0, end - r.location))
+            }
+        }
+        return r
     }
 
     /// Adds the current context's attributes over the node's whole range. Children
@@ -270,14 +302,14 @@ private struct Walker {
 
         // Parents are visited before children, so a nested item's indent overrides this.
         let style = indentStyle(firstLine: 0, head: width(leading + visiblePrefix))
-        out.runs.append(StyleRun(range: ns.lineRange(for: whole), attributes: [.paragraphStyle: style]))
+        out.runs.append(StyleRun(range: ns.lines(of: whole), attributes: [.paragraphStyle: style]))
     }
 
     /// Block quotes: grey text, `>` markers as markup, indent per level. The bars are
     /// drawn by HidingLayoutManager from `.mdQuote`.
     private mutating func blockQuote(_ quote: BlockQuote) {
         guard let r = range(quote) else { return }
-        let lines = ns.lineRange(for: r)
+        let lines = ns.lines(of: r)
         out.runs.append(StyleRun(range: lines, attributes: [
             .mdQuote: ctx.quoteLevel,
             .foregroundColor: Palette.secondary,
@@ -298,7 +330,7 @@ private struct Walker {
     /// cells should be visited for inline styling.
     private mutating func table(_ t: Table) -> Bool {
         guard let r = range(t) else { return false }
-        let lines = ns.lineRange(for: r)
+        let lines = ns.lines(of: r)
         out.tables.append(lines)
 
         if let sel = selection, Walker.overlaps(lines, sel) {
@@ -427,7 +459,7 @@ private struct Walker {
     private mutating func codeBlock(_ block: CodeBlock) {
         guard var r = range(block) else { return }
         // Extend to whole lines so the background covers the fence lines fully.
-        r = ns.lineRange(for: r)
+        r = ns.lines(of: r)
         out.runs.append(StyleRun(range: r, attributes: [
             .font: Typography.font(size: Typography.bodySize, bold: false, italic: false, mono: true),
             .mdCodeBlock: true,
@@ -445,7 +477,11 @@ private struct Walker {
                 if lastText.hasPrefix("```") || lastText.hasPrefix("~~~") {
                     addMarkup(lastLine)
                     content.length = max(0, lastLine.location - content.location)
+                } else {
+                    out.openFence = true
                 }
+            } else {
+                out.openFence = true
             }
         }
         highlight(content, language: block.language)
@@ -471,5 +507,14 @@ private struct Walker {
             start = i + 1
         }
         if NSMaxRange(r) > start { out.markup.append(NSRange(location: start, length: NSMaxRange(r) - start)) }
+    }
+}
+
+extension NSString {
+    /// Whole lines covered by a node's range. cmark sometimes ends a block's range at
+    /// the first character of the next line (e.g. setext headings); the end is
+    /// exclusive, so that line is not included.
+    func lines(of r: NSRange) -> NSRange {
+        lineRange(for: NSRange(location: r.location, length: max(0, r.length - 1)))
     }
 }

@@ -9,6 +9,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     var onOpen: ((URL) -> Void)?
     var onMoved: ((URL, URL) -> Void)?
     var onTrashed: ((URL) -> Void)?
+    /// Called when folders are expanded or collapsed, with all expanded folder URLs.
+    var onExpansionChange: (([URL]) -> Void)?
+    /// Set while the tree is rebuilt, so restoring the selection does not reopen a note.
+    private var suppressOpen = false
 
     private let outline = NSOutlineView()
     private let scrollView = NSScrollView()
@@ -39,9 +43,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
+        let settings = iconButton("gearshape", tip: "Choose default folder", action: #selector(AppDelegate.showSettings(_:)))
+        settings.target = nil  // goes up the responder chain to the app delegate
         let bar = NSStackView(views: [
             iconButton("square.and.pencil", tip: "New note", action: #selector(newNote(_:))),
             iconButton("folder.badge.plus", tip: "New folder", action: #selector(newFolder(_:))),
+            settings,
         ])
         bar.spacing = 12
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -87,6 +94,46 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             outline.selectRowIndexes([row], byExtendingSelection: false)
             outline.scrollRowToVisible(row)
         }
+    }
+
+    /// URLs of expanded folders, outermost first.
+    var expandedURLs: [URL] {
+        (0..<outline.numberOfRows).compactMap { row in
+            guard let n = outline.item(atRow: row) as? FileNode, n.isDirectory, outline.isItemExpanded(n) else { return nil }
+            return n.url
+        }
+    }
+
+    /// Expands the given folders (parents before children).
+    func expand(_ urls: [URL]) {
+        for url in urls.sorted(by: { $0.path.count < $1.path.count }) {
+            if let n = root?.find(url), n !== root { outline.expandItem(n) }
+        }
+    }
+
+    /// Re-reads the vault after a change on disk, keeping expanded folders and the
+    /// selected row. Skipped while a name is being edited.
+    func refreshFromDisk() {
+        guard let root, renaming == nil else { return }
+        let expanded = expandedURLs
+        let selected = (outline.item(atRow: outline.selectedRow) as? FileNode)?.url
+        root.refreshLoaded()
+        suppressOpen = true
+        defer { suppressOpen = false }
+        outline.reloadData()
+        expand(expanded)
+        if let selected, let n = root.find(selected) {
+            let row = outline.row(forItem: n)
+            if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false) }
+        }
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        if !suppressOpen { onExpansionChange?(expandedURLs) }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        if !suppressOpen { onExpansionChange?(expandedURLs) }
     }
 
     // MARK: data source
@@ -151,7 +198,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard let node = outline.item(atRow: outline.selectedRow) as? FileNode, !node.isDirectory else { return }
+        guard !suppressOpen, let node = outline.item(atRow: outline.selectedRow) as? FileNode, !node.isDirectory else { return }
         onOpen?(node.url)
     }
 
