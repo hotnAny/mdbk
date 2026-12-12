@@ -39,6 +39,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.onOpen = { [weak self] in self?.editor.open($0) }
         sidebar.onMoved = { [weak self] in self?.editor.itemMoved(from: $0, to: $1) }
         sidebar.onTrashed = { [weak self] in self?.editor.itemTrashed($0) }
+        editor.onOpenNote = { [weak self] in self?.openFile($0) }
         editor.onFileChange = { [weak window] url in
             window?.title = url?.deletingPathExtension().lastPathComponent ?? "mdbk"
         }

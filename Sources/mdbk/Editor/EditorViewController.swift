@@ -1,7 +1,6 @@
 import AppKit
 
-/// Plain-text editor for one note, with autosave (spec §5.1). Live-preview styling
-/// arrives in build step 3.
+/// Editor for one note: live-preview styling (spec §5.2) and autosave (spec §5.1).
 final class EditorViewController: NSViewController, NSTextViewDelegate {
     private(set) var fileURL: URL?
     private var usesCRLF = false
@@ -9,11 +8,27 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     private var saveTimer: Timer?
 
     private let scrollView = NSScrollView()
-    private let textView = NSTextView()
+    private let layoutManager = HidingLayoutManager()
+    private let textView: MarkdownTextView
     private let emptyIcon = NSImageView()
 
     /// Called after a note is opened or closed, with its URL or nil.
     var onFileChange: ((URL?) -> Void)?
+    /// Called when a ⌘-clicked link points to another Markdown file.
+    var onOpenNote: ((URL) -> Void)?
+
+    init() {
+        // Build the TextKit 1 stack by hand so the custom layout manager is used.
+        let storage = NSTextStorage()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        layoutManager.addTextContainer(container)
+        textView = MarkdownTextView(frame: .zero, textContainer: container)
+        layoutManager.allowsNonContiguousLayout = true
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
@@ -30,12 +45,15 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         textView.selectedTextAttributes = [.backgroundColor: Palette.hairline]
         textView.typingAttributes = Typography.bodyAttributes
         textView.defaultParagraphStyle = Typography.paragraph
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = self
         textView.isEditable = false
+        textView.onOpenLink = { [weak self] in self?.openLink($0) }
 
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
@@ -87,6 +105,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
             dirty = false
             textView.textStorage?.setAttributedString(
                 NSAttributedString(string: note.text, attributes: Typography.bodyAttributes))
+            restyle()
             textView.undoManager?.removeAllActions()
             textView.isEditable = true
             textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -132,9 +151,46 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         clear()
     }
 
+    // MARK: live preview
+
+    /// Restyles the whole note. Called on open and after every text change; changes
+    /// made directly to the text storage do not enter the undo stack.
+    private func restyle() {
+        guard let storage = textView.textStorage else { return }
+        LivePreviewStyler.apply(LivePreviewStyler.style(storage.string), to: storage)
+    }
+
+    /// Reveals markup on the lines the selection touches.
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateRevealed()
+    }
+
+    private func updateRevealed() {
+        let ns = textView.string as NSString
+        let lines = textView.selectedRanges.map { ns.lineRange(for: $0.rangeValue) }
+        let union = lines.dropFirst().reduce(lines.first ?? NSRange(location: 0, length: 0)) { NSUnionRange($0, $1) }
+        layoutManager.setRevealed(union)
+    }
+
+    /// ⌘-click: URLs with a scheme open in their default app; relative paths to
+    /// Markdown files open as notes.
+    private func openLink(_ destination: String) {
+        if let url = URL(string: destination), url.scheme != nil {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        guard let base = fileURL?.deletingLastPathComponent() else { return }
+        let path = destination.removingPercentEncoding ?? destination
+        let target = URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL
+        if FileStore.isMarkdown(target), FileManager.default.fileExists(atPath: target.path) {
+            onOpenNote?(target)
+        }
+    }
+
     // MARK: saving
 
     func textDidChange(_ notification: Notification) {
+        restyle()
         dirty = true
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
