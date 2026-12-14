@@ -45,3 +45,9 @@
 ### App icon
 - Copied `~/Downloads/folder-icon/icon.icns` to `Resources/AppIcon.icns` (so builds don't depend on Downloads); `scripts/bundle.sh` copies it into the bundle and sets `CFBundleIconFile`. Verified: `NSWorkspace.icon(forFile:)` returns the folder icon for `build/mdbk.app`; signature still verifies. Bundle now 2.5 MB.
 - The icon is tan/coloured, unlike the greyscale UI; kept as given.
+
+## 2026-12-14
+
+### Review v1 against spec; decide v1.1
+- Review written to `.agent/v1-review.md`: §7 misses are memory with a 4.6k-line note (53 MB vs 50) and launch reopening it (297–302 ms vs 300); typing layout cost and Dock drop / Open With are unverified.
+- Decided (user): v1.1 is fixes only, no new features. In: faster full restyle; done-task text alignment; `as:` label highlight. Left in backlog: memory/launch targets, typing-lag measurement, stale-glyph watch, build system.

@@ -1,17 +1,18 @@
 # Kanban
 
 ## to-do
-- Review v1 against spec; decide what goes into v1.1 (backlog below)
+- v1.1: faster full restyle (4.6k lines ~110 ms)
+- v1.1: align done-task text with open-task text
+- v1.1: don't bold Swift argument labels like `as:` as keywords
 
 ## back-log
-- Perf: full restyle of 4.6k lines still ~110 ms (now only on open of large notes, in background, and after typing pauses)
 - Memory: 53 MB with a 4.6k-line note open (target 50)
-- Cosmetic: align done-task text with open-task text
 - Watch for stale-glyph glitch on open (seen once, line 1 unstyled + stray glyphs)
 - Revisit `--build-system native` once Swift Build works under CLT
 
 
 ## done
+- Review v1 against spec; decide what goes into v1.1 (2026-12-14; see v1-review.md)
 - for app icon: use ~/Downloads/folder-icon/ (2026-12-11)
 - Build step 7: incremental restyle, FSEvents, restore state, settings, §7 measurements (2026-12-11)
 - Build step 6: tables (2026-12-11)
