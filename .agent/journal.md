@@ -51,3 +51,11 @@
 ### Review v1 against spec; decide v1.1
 - Review written to `.agent/v1-review.md`: §7 misses are memory with a 4.6k-line note (53 MB vs 50) and launch reopening it (297–302 ms vs 300); typing layout cost and Dock drop / Open With are unverified.
 - Decided (user): v1.1 is fixes only, no new features. In: faster full restyle; done-task text alignment; `as:` label highlight. Left in backlog: memory/launch targets, typing-lag measurement, stale-glyph watch, build system.
+
+**Open**
+- Hand checks never done in the running app: Dock drop / Finder "Open With", ⌘-click links, table raw/aligned switch on cursor moves, rename and trash.
+- Spec §5.2 still says markup is hidden as "null glyphs"; the code uses zero-advance control glyphs.
+- Repo pushed to public GitHub (hotnAny/mdbk); `.agent/` notes are public with it.
+
+**Next**
+- v1.1 in kanban order: done-task text alignment and `as:` label highlight (small, with tests), then faster full restyle (profile walk and apply on the 4.6k-line note; target well under 110 ms).
