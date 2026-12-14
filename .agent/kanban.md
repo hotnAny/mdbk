@@ -7,6 +7,8 @@
 
 ## back-log
 - Memory: 53 MB with a 4.6k-line note open (target 50)
+- Launch reopening a 4.6k-line note: 297–302 ms (target 300)
+- Measure per-keystroke layout cost in a 5k-line note (only the styler is timed)
 - Watch for stale-glyph glitch on open (seen once, line 1 unstyled + stray glyphs)
 - Revisit `--build-system native` once Swift Build works under CLT
 
