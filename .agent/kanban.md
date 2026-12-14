@@ -11,9 +11,12 @@
 - Measure per-keystroke layout cost in a 5k-line note (only the styler is timed)
 - Watch for stale-glyph glitch on open (seen once, line 1 unstyled + stray glyphs)
 - Revisit `--build-system native` once Swift Build works under CLT
+- Intel build: CLT has no x86_64 Swift runtime libs; would need GitHub Actions with Xcode
+- Notarization: needs a paid Apple Developer account; releases are ad-hoc signed for now
 
 
 ## done
+- Release v1.0.0 on GitHub via scripts/release.sh (2026-12-14)
 - Review v1 against spec; decide what goes into v1.1 (2026-12-14; see v1-review.md)
 - for app icon: use ~/Downloads/folder-icon/ (2026-12-11)
 - Build step 7: incremental restyle, FSEvents, restore state, settings, §7 measurements (2026-12-11)

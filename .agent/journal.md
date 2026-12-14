@@ -59,3 +59,9 @@
 
 **Next**
 - v1.1 in kanban order: done-task text alignment and `as:` label highlight (small, with tests), then faster full restyle (profile walk and apply on the 4.6k-line note; target well under 110 ms).
+
+### Release v1.0.0
+- Decided (user): local `scripts/release.sh` (not CI), ad-hoc signing plus first-launch instructions (not notarized), first version v1.0.0.
+- `scripts/release.sh <version>` checks main is clean and pushed, runs tests, builds with the version in Info.plist, zips to a fixed asset name `mdbk.zip`, tags, and runs `gh release create`. README links `releases/latest/download/mdbk.zip`.
+- Verified: the public latest link serves the arm64 build (1.0 MB zip, version 1.0.0, signature valid). A quarantined copy is rejected by `spctl`, as expected without notarization. I did not launch the downloaded copy, because it would use your real settings.
+- Apple Silicon only: an x86_64 build fails to link under the Command Line Tools (no x86_64 Swift runtime libraries).
