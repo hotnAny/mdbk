@@ -65,3 +65,15 @@
 - `scripts/release.sh <version>` checks main is clean and pushed, runs tests, builds with the version in Info.plist, zips to a fixed asset name `mdbk.zip`, tags, and runs `gh release create`. README links `releases/latest/download/mdbk.zip`.
 - Verified: the public latest link serves the arm64 build (1.0 MB zip, version 1.0.0, signature valid). A quarantined copy is rejected by `spctl`, as expected without notarization. I did not launch the downloaded copy, because it would use your real settings.
 - Apple Silicon only: an x86_64 build fails to link under the Command Line Tools (no x86_64 Swift runtime libraries).
+
+### v1.0.0 fails to open on a second Mac (M1 Pro, macOS 27.0.1)
+- Symptom: no window. Diagnostics from that Mac: process 62640 stuck at `_dyld_start` in every sample (no mdbk code ran); quarantine `0181;…;Chrome`, which lacks the 0x40 bit seen on approved apps (undocumented, so a hint only); `spctl` rejected; ad-hoc signature intact; no crash reports. Likely Gatekeeper holding an unapproved, unnotarized app, not an mdbk bug.
+- The README's `xattr -dr com.apple.quarantine` failed there with "option -r not recognized"; Apple's `/usr/bin/xattr` accepts `-r` here, so a different `xattr` (e.g. pip's) is probably first in that Mac's PATH. Suggested instead: `find /Applications/mdbk.app -exec xattr -d com.apple.quarantine {} \;`.
+
+**Open**
+- The user is debugging on the M1 Pro directly; whether clearing quarantine fixes it is not yet confirmed.
+- README and release notes still give `xattr -dr` as the fallback and lead with "Open Anyway", which may not release the hold.
+
+**Next**
+- Once the user reports the working command, put it first in README and in `scripts/release.sh` notes (use `/usr/bin/xattr` explicitly or the `find` form), then edit the v1.0.0 release notes with `gh release edit`.
+- Then v1.1 as in the kanban.
