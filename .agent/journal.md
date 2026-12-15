@@ -77,3 +77,11 @@
 **Next**
 - Once the user reports the working command, put it first in README and in `scripts/release.sh` notes (use `/usr/bin/xattr` explicitly or the `find` form), then edit the v1.0.0 release notes with `gh release edit`.
 - Then v1.1 as in the kanban.
+
+## 2026-12-15
+
+### Fix: bold on a lazy continuation line hid the wrong characters
+- Symptom (user screenshot): after deleting an empty bullet, `**Human Factors in AI**` directly under a bullet showed as `**man Factors in AI**`, and the next item lost its bullet.
+- Cause: that unindented line continues the list item's paragraph (lazy continuation). cmark reports its inline columns as if the line were indented to the item content, 2 bytes too far right, so markup landed on "Hu" and on the next line's `-`.
+- Fix: `SourceMap.correctLazyLines` checks each line's first Text node against the source, finds how far left the text really is, and subtracts that from every column on the line. Test `lazyContinuationLineDelimiters` failed before (`["Hu", "-"]`) and passes now; 71/71 tests pass, 3 runs.
+- Cost: perf probe full parse+walk on the 4 577-line note went from ~131 ms to ~150–157 ms (debug build); incremental edit unchanged within noise (1.36 → 1.48 ms, debug). Not checked in the running app.

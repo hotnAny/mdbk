@@ -51,7 +51,9 @@ enum LivePreviewStyler {
     /// shown as raw source (spec §5.2).
     static func style(_ text: String, selection: NSRange? = nil) -> StyledDocument {
         let doc = Document(parsing: text, options: [])
-        var walker = Walker(map: SourceMap(text), ns: text as NSString, selection: selection)
+        var map = SourceMap(text)
+        map.correctLazyLines(doc)
+        var walker = Walker(map: map, ns: text as NSString, selection: selection)
         walker.visit(doc)
         let ns = text as NSString
         var blocks = doc.children.compactMap { $0.range.map { ns.lines(of: walker.map.range($0)) } }

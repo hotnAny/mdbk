@@ -48,6 +48,13 @@ private func isItalic(_ f: NSFont) -> Bool { f.fontDescriptor.symbolicTraits.con
         #expect(markup("a ~~b~~ c") == ["~~", "~~"])
     }
 
+    @Test func lazyContinuationLineDelimiters() {
+        // An unindented line after a list item continues its paragraph. cmark gives
+        // that line's inline positions as if it were indented to the item content.
+        let m = markup("- one\n**Human Factors**\n- two")
+        #expect(m == ["**", "**"], "got \(m)")  // also: the next item's "-" stays visible
+    }
+
     @Test func nestedEmphasisCombinesTraits() {
         let f = font(attrs("***both***", at: "both"))
         #expect(isBold(f) && isItalic(f))
