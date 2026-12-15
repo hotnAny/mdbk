@@ -100,3 +100,9 @@
 
 **Next**
 - Add a quote lazy-continuation test; then v1.1 in kanban order.
+
+### Fix: copying an emoji pasted as "M" in another app
+- Symptom: user selected 📅 in `### 📅 TIME MANAGEMENT` with Shift+arrows (heading line revealed), copied, pasted into another app (not named), got "M".
+- Checked: glyph↔character mapping around the emoji is right with markup hidden and revealed; word selection gives {4,2}; the pasteboard string was "📅". The RTF named only HelveticaNeue-Medium and encoded the emoji as `唵7 噑7` (above RTF's signed 16-bit range), so the other app reading RTF is the likely cause. Not reproduced in that app.
+- Decided (user): copy and drag write plain Markdown text only; rich paste with fonts is dropped.
+- Fix: `MarkdownTextView.writablePasteboardTypes` keeps only the plain-text type (NSTextView lists it as legacy `NSStringPboardType`; `.string` alone made `writeSelection` fail). Test `copyWritesPlainTextOnly` failed before; 73/73 pass, 3 runs. Not checked in the running app.

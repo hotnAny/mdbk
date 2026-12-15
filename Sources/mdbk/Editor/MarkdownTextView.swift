@@ -128,6 +128,16 @@ final class MarkdownTextView: NSTextView {
         return true
     }
 
+    // MARK: copy
+
+    /// Copy and drag carry the Markdown source as plain text only. The rich-text copy
+    /// carried heading fonts, and a paste into another app turned an emoji into "M"
+    /// (the plain string was correct, so the RTF is the likely cause).
+    /// NSTextView names plain text by its legacy type, so keep its own entry for it.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.writablePasteboardTypes.filter { $0 == .string || $0.rawValue == "NSStringPboardType" }
+    }
+
     // MARK: Format menu
 
     @objc func formatBold(_ sender: Any?) { wrapSelection("**") }

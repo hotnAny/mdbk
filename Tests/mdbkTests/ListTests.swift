@@ -181,6 +181,19 @@ private func attr(_ s: NSTextStorage, _ key: NSAttributedString.Key, at needle: 
         #expect(v.string == "- [ ] a")
     }
 
+    @Test func copyWritesPlainTextOnly() {
+        // Rich text carried heading fonts and an emoji encoding other apps misread.
+        let text = "### 📅 TIME\n"
+        let v = view(text, select: NSRange(location: 4, length: 2))
+        LivePreviewStyler.apply(LivePreviewStyler.style(text), to: v.textStorage!)
+        let pb = NSPasteboard(name: .init("mdbk.test.copy"))
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        #expect(v.writeSelection(to: pb, types: v.writablePasteboardTypes))
+        #expect(pb.types?.contains(.rtf) == false && pb.types?.contains(.rtfd) == false, "\(pb.types ?? [])")
+        #expect(pb.string(forType: .string) == "📅")
+    }
+
     @Test func editsAreUndoable() {
         let v = view("- a")
         let undo = UndoManager()
