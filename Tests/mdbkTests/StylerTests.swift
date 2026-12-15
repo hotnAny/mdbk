@@ -142,4 +142,30 @@ private func isItalic(_ f: NSFont) -> Bool { f.fontDescriptor.symbolicTraits.con
         let shown = width("a **bold** b", revealed: NSRange(location: 0, length: 12))
         #expect(shown > hidden + 10)
     }
+
+    @Test func movingRevealRelaysOutLine() {
+        // Laid out once, then revealed and hidden again, as the cursor moves. With a
+        // second emoji heading further down (from a user's note), invalidating the line
+        // directly left its old layout in place.
+        let text = "\n### 📅 TIME MANAGEMENT\nM-W, Th AM:\n- one\n- two\n\n### ⤴️ NEXT\n"
+        let ns = text as NSString
+        let storage = NSTextStorage(string: text)
+        let lm = HidingLayoutManager()
+        storage.addLayoutManager(lm)
+        let tc = NSTextContainer(size: NSSize(width: 700, height: 1e7))
+        lm.addTextContainer(tc)
+        LivePreviewStyler.apply(LivePreviewStyler.style(text), to: storage)
+        let emoji = ns.range(of: "📅"), line = ns.lineRange(for: emoji)
+        func x() -> CGFloat {
+            lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: emoji, actualCharacterRange: nil), in: tc).minX
+        }
+        lm.setRevealed(NSRange(location: ns.length, length: 0))
+        lm.ensureLayout(for: tc)
+        let hidden = x()
+        lm.setRevealed(line)
+        let shown = x()
+        #expect(shown > hidden + 20, "hidden \(hidden), revealed \(shown)")
+        lm.setRevealed(NSRange(location: ns.length, length: 0))
+        #expect(x() == hidden)
+    }
 }

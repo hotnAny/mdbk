@@ -26,8 +26,19 @@ final class HidingLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         for r in [old, range] {
             let clamped = NSIntersectionRange(r, NSRange(location: 0, length: length))
             guard clamped.length > 0 else { continue }
-            invalidateGlyphs(forCharacterRange: clamped, changeInLength: 0, actualCharacterRange: nil)
-            invalidateLayout(forCharacterRange: clamped, actualCharacterRange: nil)
+            if let storage = textStorage, storage.editedMask.isEmpty {
+                // An attribute edit makes the layout manager regenerate glyphs, redo
+                // layout and redraw the range. Invalidating directly left lines in long
+                // notes laid out as before (markup drawn but taking no width), so the
+                // caret and selection fell under different characters than shown.
+                storage.beginEditing()
+                storage.edited(.editedAttributes, range: clamped, changeInLength: 0)
+                storage.endEditing()
+            } else {
+                // Inside an edit: the edit's own processing re-lays out the text.
+                invalidateGlyphs(forCharacterRange: clamped, changeInLength: 0, actualCharacterRange: nil)
+                invalidateLayout(forCharacterRange: clamped, actualCharacterRange: nil)
+            }
         }
     }
 
