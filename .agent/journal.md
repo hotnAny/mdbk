@@ -91,3 +91,12 @@
 - Cause: CommonMark makes `text\n-` a setext level-2 heading; it stays one after `- ` until the item's first letter.
 - Decided (user): ignore a lone `-` underline (optional spaces); `--`, `---`, `===` still make headings. Not chosen: dropping setext headings, cursor-line exception, keeping CommonMark behavior.
 - Fix: `Walker.loneDashUnderline` styles such a heading as a plain paragraph with the `-` visible. Test `loneDashIsNotSetextUnderline` failed before and passes; 72/72 tests pass, 3 runs. Not checked in the running app.
+
+**Open**
+- Both fixes built into `build/mdbk.app` and launched by the user; on-screen result not yet reported.
+- Lazy continuation inside block quotes (`> a\n**b**`) likely had the same offset bug; the fix should cover it but no test.
+- Two compiler warnings in release builds: deprecated `CGWindowListCreateImage` (AppDelegate.swift:104), `[weak self]` capture (EditorViewController.swift:239).
+- Still open from 2026-12-14: whether clearing quarantine fixes v1.0.0 on the M1 Pro; README `xattr -dr` fallback.
+
+**Next**
+- Add a quote lazy-continuation test; then v1.1 in kanban order.
