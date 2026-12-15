@@ -85,3 +85,9 @@
 - Cause: that unindented line continues the list item's paragraph (lazy continuation). cmark reports its inline columns as if the line were indented to the item content, 2 bytes too far right, so markup landed on "Hu" and on the next line's `-`.
 - Fix: `SourceMap.correctLazyLines` checks each line's first Text node against the source, finds how far left the text really is, and subtracts that from every column on the line. Test `lazyContinuationLineDelimiters` failed before (`["Hu", "-"]`) and passes now; 71/71 tests pass, 3 runs.
 - Cost: perf probe full parse+walk on the 4 577-line note went from ~131 ms to ~150–157 ms (debug build); incremental edit unchanged within noise (1.36 → 1.48 ms, debug). Not checked in the running app.
+
+### Fix: typing "-" under a line of text made it a heading
+- Symptom (user screenshot): `some text` turned into a heading as soon as `-` was typed on the next line.
+- Cause: CommonMark makes `text\n-` a setext level-2 heading; it stays one after `- ` until the item's first letter.
+- Decided (user): ignore a lone `-` underline (optional spaces); `--`, `---`, `===` still make headings. Not chosen: dropping setext headings, cursor-line exception, keeping CommonMark behavior.
+- Fix: `Walker.loneDashUnderline` styles such a heading as a plain paragraph with the `-` visible. Test `loneDashIsNotSetextUnderline` failed before and passes; 72/72 tests pass, 3 runs. Not checked in the running app.

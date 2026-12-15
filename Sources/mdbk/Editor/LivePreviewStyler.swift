@@ -123,6 +123,8 @@ private struct Walker {
         defer { ctx = saved }
 
         switch node {
+        case let h as Heading where loneDashUnderline(h):
+            break  // styled as a plain paragraph; the "-" stays visible
         case let h as Heading:
             ctx.headingLevel = h.level
             styleWhole(h, paragraph: true)
@@ -193,6 +195,19 @@ private struct Walker {
             }
         }
         return r
+    }
+
+    /// True for a setext heading underlined by a single `-` (CommonMark makes
+    /// "text\n-" a level-2 heading). That is what typing a bullet under a line of
+    /// text looks like, so mdbk does not treat it as a heading. `--` and longer still are.
+    private func loneDashUnderline(_ h: Heading) -> Bool {
+        guard h.level == 2, let whole = range(h),
+              let last = h.children.reversed().first(where: { $0.range != nil }).flatMap(range)
+        else { return false }
+        let textLine = ns.lineRange(for: NSRange(location: max(0, NSMaxRange(last) - 1), length: 0))
+        guard NSMaxRange(textLine) < NSMaxRange(whole) else { return false }  // ATX heading
+        let underline = ns.lineRange(for: NSRange(location: NSMaxRange(textLine), length: 0))
+        return ns.substring(with: underline).trimmingCharacters(in: .whitespacesAndNewlines) == "-"
     }
 
     /// Adds the current context's attributes over the node's whole range. Children

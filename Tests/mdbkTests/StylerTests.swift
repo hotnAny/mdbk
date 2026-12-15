@@ -93,6 +93,16 @@ private func isItalic(_ f: NSFont) -> Bool { f.fontDescriptor.symbolicTraits.con
         #expect(markup("Title\n=====\n") == ["====="])
     }
 
+    @Test func loneDashIsNotSetextUnderline() {
+        // Typing a bullet under a line of text must not turn that line into a heading.
+        for text in ["some text\n-", "some text\n- ", "some text\n-\nmore"] {
+            #expect(markup(text) == [], "\(text.debugDescription)")
+            #expect(font(attrs(text, at: "some")) == Typography.body, "\(text.debugDescription)")
+        }
+        #expect(markup("Title\n--\n") == ["--"])
+        #expect(font(attrs("Title\n---\n", at: "Title")).pointSize == Typography.headingSize(2))
+    }
+
     @Test func plainTextHasBodyAttributes() {
         let a = attrs("just text", at: "text")
         #expect(font(a) == Typography.body)
